@@ -1,0 +1,24 @@
+spring:
+  main:
+    web-application-type: none
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: create
+  datasource:
+    hikari:
+      maximum-pool-size: 20
+logging:
+  level:
+    io.github.alebabo.vetum: WARN
+    vetum.critical: WARN
+    vetum.access: WARN
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF
+
+vetum:
+  agent-name: bank-agent
+
+  critical-log:
+    path: build/bench-critical.log
+  access-log:
+    path: build/bench-access.log

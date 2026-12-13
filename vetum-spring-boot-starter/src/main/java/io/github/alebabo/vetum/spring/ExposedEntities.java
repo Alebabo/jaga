@@ -49,6 +49,10 @@ public class ExposedEntities {
         return Optional.ofNullable(byType.get(type));
     }
 
+    public Optional<ExposedEntity> find(String name) {
+        return Optional.ofNullable(byName.get(name));
+    }
+
     public ExposedEntity byName(String name) {
         ExposedEntity entity = byName.get(name);
         if (entity == null) {

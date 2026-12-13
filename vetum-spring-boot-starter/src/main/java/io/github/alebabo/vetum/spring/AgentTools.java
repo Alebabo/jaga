@@ -12,15 +12,20 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.function.BiFunction;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Generates the MCP tools agents see. There is deliberately no tool to approve a changeset:
@@ -28,24 +33,42 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class AgentTools implements ToolCallbackProvider {
 
+    /**
+     * {@link ToolContext} key naming the calling agent. Duplicate detection and the audit trail are per
+     * agent; without it every caller counts as the configured {@code vetum.agent-name}.
+     */
+    public static final String AGENT_CONTEXT_KEY = "vetum.agent";
+
+    /** Optional {@link ToolContext} key naming the agent's session; recorded in the access log. */
+    public static final String SESSION_CONTEXT_KEY = "vetum.session";
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    private static final String READ_REASON = """
+            "reason":{"type":"string","description":"Optional: why you need this data; recorded in the access log"}""";
+
     private static final String ID_SCHEMA = """
-            {"type":"object","properties":{"id":{"type":["string","integer"],"description":"Primary key"}},"required":["id"]}""";
+            {"type":"object","properties":{"id":{"type":["string","integer"],"description":"Primary key"},%s},"required":["id"]}"""
+            .formatted(READ_REASON);
 
     private final ExposedEntities entities;
     private final EntityAccess access;
     private final EntityManager entityManager;
     private final Vetum vetum;
+    private final AgentActions actions;
     private final TransactionTemplate readOnly;
     private final String agentName;
+    private final AccessAudit audit;
 
-    public AgentTools(ExposedEntities entities, EntityAccess access, EntityManager entityManager, Vetum vetum,
-                      PlatformTransactionManager transactionManager, String agentName) {
+    AgentTools(ExposedEntities entities, EntityAccess access, EntityManager entityManager, Vetum vetum,
+               AgentActions actions, PlatformTransactionManager transactionManager, String agentName,
+               AccessAudit audit) {
+        this.audit = audit;
         this.entities = entities;
         this.access = access;
         this.entityManager = entityManager;
         this.vetum = vetum;
+        this.actions = actions;
         this.readOnly = new TransactionTemplate(transactionManager);
         this.readOnly.setReadOnly(true);
         this.agentName = agentName;
@@ -56,23 +79,57 @@ public class AgentTools implements ToolCallbackProvider {
         List<ToolCallback> tools = new ArrayList<>();
         tools.add(tool("vetum_describe",
                 "Lists the data entities you can access, their fields, and which fields you may change. Call this first.",
-                "{\"type\":\"object\",\"properties\":{}}", args -> describe()));
+                "{\"type\":\"object\",\"properties\":{}}", (args, caller) -> describe()));
         tools.add(tool("vetum_changeset",
                 "Shows the status and diff of a changeset you proposed. Status is PENDING until a human approves or rejects it.",
                 """
                 {"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
-                args -> changesetView(vetum.get(string(args, "id")))));
+                (args, caller) -> changesetView(caller, null, vetum.get(string(args, "id")))));
         for (ExposedEntity type : entities.all()) {
             addEntityTools(tools, type);
         }
+        for (AgentActions.Action action : actions.all().values()) {
+            tools.add(actionTool(action));
+        }
         return tools.toArray(ToolCallback[]::new);
+    }
+
+    private ToolCallback actionTool(AgentActions.Action action) {
+        String approval = switch (action.annotation().approval()) {
+            case ALWAYS -> " Always waits for human approval.";
+            case IF_CRITICAL -> " Waits for human approval if it changes critical data, otherwise applies at once.";
+            case NEVER -> " Applies at once.";
+        };
+        ObjectNode schema = (ObjectNode) JSON.readTree(JsonSchemaGenerator.generateForMethodInput(action.method()));
+        ObjectNode properties = schema.get("properties") instanceof ObjectNode existing
+                ? existing : schema.putObject("properties");
+        properties.putObject("reason").put("type", "string")
+                .put("description", "Why, in one sentence, for the reviewer");
+        properties.putObject("requestId").put("type", "string")
+                .put("description", "Optional idempotency key; retrying with the same key never runs the action twice");
+        JsonNode required = schema.get("required");
+        (required instanceof ArrayNode array ? array : schema.putArray("required")).add("reason");
+        return tool(action.name(), action.annotation().description() + approval, JSON.writeValueAsString(schema),
+                (args, caller) -> {
+                    String reason = string(args, "reason");
+                    Vetum.Proposal proposal = vetum.proposeAction(caller.agent(), reason, action.name(),
+                            args, args.get("requestId") == null ? null : args.get("requestId").toString());
+                    Map<String, Object> view = changesetView(caller, reason, proposal.changeset());
+                    if (proposal.duplicate()) {
+                        view.put("duplicate", true);
+                        view.put("note", "You already sent this exact request (status "
+                                + proposal.changeset().status() + "), so nothing ran again. If you really want it "
+                                + "done a second time, call again with a new requestId.");
+                    }
+                    return view;
+                });
     }
 
     private void addEntityTools(List<ToolCallback> tools, ExposedEntity type) {
         String p = type.toolPrefix();
         String what = type.name() + (type.description().isBlank() ? "" : " (" + type.description() + ")");
         tools.add(tool(p + "_get", "Gets one " + what + " by id.", ID_SCHEMA,
-                args -> inReadTransaction(() -> get(type, args.get("id")))));
+                (args, caller) -> inReadTransaction(() -> get(caller, type, args))));
         tools.add(tool(p + "_list",
                 "Lists " + what + " rows ordered by id, at most " + type.maxResults()
                         + " per call. Filters are exact matches on field values.",
@@ -80,8 +137,8 @@ public class AgentTools implements ToolCallbackProvider {
                 {"type":"object","properties":{
                   "filters":{"type":"object","description":"field name -> exact value"},
                   "limit":{"type":"integer","minimum":1},
-                  "offset":{"type":"integer","minimum":0}}}""",
-                args -> inReadTransaction(() -> list(type, args))));
+                  "offset":{"type":"integer","minimum":0},%s}}""".formatted(READ_REASON),
+                (args, caller) -> inReadTransaction(() -> list(caller, type, args))));
         if (!type.writes()) {
             return;
         }
@@ -93,7 +150,7 @@ public class AgentTools implements ToolCallbackProvider {
                   "changes":{"type":"object","description":"field name -> new value"},
                   "reason":{"type":"string","description":"Why, in one sentence, for the reviewer"}},
                  "required":["id","changes","reason"]}""",
-                args -> propose(string(args, "reason"), em -> {
+                (args, caller) -> propose(caller, string(args, "reason"), em -> {
                     Object entity = find(type, args.get("id"));
                     writeFields(type, entity, map(args, "changes"));
                 })));
@@ -103,7 +160,7 @@ public class AgentTools implements ToolCallbackProvider {
                   "values":{"type":"object","description":"field name -> value"},
                   "reason":{"type":"string"}},
                  "required":["values","reason"]}""",
-                args -> propose(string(args, "reason"), em -> {
+                (args, caller) -> propose(caller, string(args, "reason"), em -> {
                     Object entity = org.springframework.beans.BeanUtils.instantiateClass(type.javaType());
                     writeFields(type, entity, map(args, "values"));
                     em.persist(entity);
@@ -114,7 +171,7 @@ public class AgentTools implements ToolCallbackProvider {
                   "id":{"type":["string","integer"]},
                   "reason":{"type":"string"}},
                  "required":["id","reason"]}""",
-                args -> propose(string(args, "reason"), em -> em.remove(find(type, args.get("id"))))));
+                (args, caller) -> propose(caller, string(args, "reason"), em -> em.remove(find(type, args.get("id"))))));
     }
 
     private Map<String, Object> describe() {
@@ -146,11 +203,13 @@ public class AgentTools implements ToolCallbackProvider {
         return Map.of("entities", described);
     }
 
-    private Map<String, Object> get(ExposedEntity type, Object id) {
-        return type.policy().redact(access.read(type, find(type, id)));
+    private Map<String, Object> get(AccessAudit.Caller caller, ExposedEntity type, Map<String, Object> args) {
+        Map<String, Object> values = access.read(type, find(type, args.get("id")));
+        audit.rowSent(caller, optional(args, "reason"), type, values);
+        return type.policy().redact(values);
     }
 
-    private Map<String, Object> list(ExposedEntity type, Map<String, Object> args) {
+    private Map<String, Object> list(AccessAudit.Caller caller, ExposedEntity type, Map<String, Object> args) {
         int limit = Math.min(intArg(args, "limit", type.maxResults()), type.maxResults());
         int offset = Math.max(intArg(args, "offset", 0), 0);
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -177,7 +236,9 @@ public class AgentTools implements ToolCallbackProvider {
                 .getResultList();
         List<Map<String, Object>> view = new ArrayList<>();
         for (Object row : rows.subList(0, Math.min(limit, rows.size()))) {
-            view.add(type.policy().redact(access.read(type, row)));
+            Map<String, Object> values = access.read(type, row);
+            audit.rowSent(caller, optional(args, "reason"), type, values);
+            view.add(type.policy().redact(values));
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("rows", view);
@@ -186,15 +247,17 @@ public class AgentTools implements ToolCallbackProvider {
         return result;
     }
 
-    private Map<String, Object> propose(String reason, java.util.function.Consumer<EntityManager> work) {
-        return changesetView(vetum.propose(agentName, reason, work));
+    private Map<String, Object> propose(AccessAudit.Caller caller, String reason,
+                                        java.util.function.Consumer<EntityManager> work) {
+        return changesetView(caller, reason, vetum.propose(caller.agent(), reason, work));
     }
 
-    private Map<String, Object> changesetView(Changeset changeset) {
+    private Map<String, Object> changesetView(AccessAudit.Caller caller, String reason, Changeset changeset) {
+        audit.diffSent(caller, reason, changeset);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("changesetId", changeset.id());
         view.put("status", changeset.status().name());
-        view.put("diff", vetum.diff(changeset));
+        view.put("diff", vetum.agentDiff(changeset));
         if (changeset.note() != null) {
             view.put("note", changeset.note());
         }
@@ -254,8 +317,8 @@ public class AgentTools implements ToolCallbackProvider {
         return readOnly.execute(status -> work.get());
     }
 
-    private static ToolCallback tool(String name, String description, String schema,
-                                     Function<Map<String, Object>, Object> handler) {
+    private ToolCallback tool(String name, String description, String schema,
+                              BiFunction<Map<String, Object>, AccessAudit.Caller, Object> handler) {
         ToolDefinition definition = ToolDefinition.builder()
                 .name(name).description(description).inputSchema(schema).build();
         return new ToolCallback() {
@@ -266,11 +329,21 @@ public class AgentTools implements ToolCallbackProvider {
 
             @Override
             public String call(String input) {
+                return call(input, null);
+            }
+
+            @Override
+            public String call(String input, ToolContext toolContext) {
+                Map<String, Object> context = toolContext == null ? Map.of() : toolContext.getContext();
+                Object agent = context.get(AGENT_CONTEXT_KEY);
+                Object session = context.get(SESSION_CONTEXT_KEY);
+                AccessAudit.Caller caller = new AccessAudit.Caller(agent == null ? agentName : agent.toString(),
+                        session == null ? null : session.toString(), name);
                 try {
                     Map<String, Object> args = input == null || input.isBlank()
                             ? Map.of()
                             : JSON.readValue(input, new TypeReference<Map<String, Object>>() { });
-                    return JSON.writeValueAsString(handler.apply(args));
+                    return JSON.writeValueAsString(handler.apply(args, caller));
                 } catch (PolicyViolationException | IllegalArgumentException | IllegalStateException
                          | java.util.NoSuchElementException | JacksonException e) {
                     // Expected refusals go back to the agent so it can correct itself
@@ -286,6 +359,11 @@ public class AgentTools implements ToolCallbackProvider {
             throw new PolicyViolationException("Missing '" + key + "'");
         }
         return value.toString();
+    }
+
+    private static String optional(Map<String, Object> args, String key) {
+        Object value = args.get(key);
+        return value == null ? null : value.toString();
     }
 
     @SuppressWarnings("unchecked")

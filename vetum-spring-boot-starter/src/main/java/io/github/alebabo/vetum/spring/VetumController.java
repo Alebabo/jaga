@@ -1,5 +1,6 @@
 package io.github.alebabo.vetum.spring;
 
+import io.github.alebabo.vetum.core.AccessLog;
 import io.github.alebabo.vetum.core.Changeset;
 import java.time.Instant;
 import java.util.List;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -24,9 +26,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class VetumController {
 
     private final Vetum vetum;
+    private final AccessLog accessLog;
 
-    public VetumController(Vetum vetum) {
+    public VetumController(Vetum vetum, AccessLog accessLog) {
         this.vetum = vetum;
+        this.accessLog = accessLog;
     }
 
     public record ChangesetView(String id, Changeset.Status status, String agent, String reason, Instant createdAt,
@@ -34,6 +38,10 @@ public class VetumController {
     }
 
     public record RejectRequest(String note) {
+    }
+
+    /** An agent's changesets (newest first) and its recent logged reads. */
+    public record Activity(String agent, List<ChangesetView> changesets, List<AccessLog.Entry> reads) {
     }
 
     @GetMapping("/changesets")
@@ -61,6 +69,22 @@ public class VetumController {
         return view(vetum.revert(id));
     }
 
+    /**
+     * Undoes everything the agent applied since {@code since} (ISO-8601 instant), newest first.
+     * The agent is a query parameter because ids may contain slashes.
+     */
+    @PostMapping("/rollback")
+    public Vetum.RollbackReport rollback(@RequestParam String agent,
+                                         @RequestParam(required = false) Instant since) {
+        return vetum.rollback(agent, since);
+    }
+
+    @GetMapping("/activity")
+    public Activity activity(@RequestParam String agent) {
+        return new Activity(agent, vetum.byAgent(agent).reversed().stream().map(this::view).toList(),
+                accessLog.recent(agent));
+    }
+
     @GetMapping("/verify")
     public Map<String, Object> verify() {
         int broken = vetum.verify();
@@ -71,6 +95,12 @@ public class VetumController {
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public Map<String, String> notFound(NoSuchElementException e) {
         return Map.of("error", e.getMessage());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, String> badRequest(IllegalArgumentException e) {
+        return Map.of("error", String.valueOf(e.getMessage()));
     }
 
     @ExceptionHandler(IllegalStateException.class)

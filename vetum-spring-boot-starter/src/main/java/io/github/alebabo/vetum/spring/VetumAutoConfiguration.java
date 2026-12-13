@@ -1,10 +1,14 @@
 package io.github.alebabo.vetum.spring;
 
+import io.github.alebabo.vetum.core.AccessLog;
 import io.github.alebabo.vetum.core.ChangesetStore;
+import io.github.alebabo.vetum.core.CriticalChangeLog;
 import io.github.alebabo.vetum.core.InMemoryChangesetStore;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
+import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -12,6 +16,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -48,26 +53,54 @@ public class VetumAutoConfiguration {
     }
 
     @Bean
+    CriticalFields vetumCriticalFields(EntityManagerFactory entityManagerFactory) {
+        return new CriticalFields(entityManagerFactory);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    CriticalChangeLog vetumCriticalChangeLog(@Value("${vetum.critical-log.path:vetum-critical.log}") String path) {
+        return new JsonLinesCriticalChangeLog(Path.of(path));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    AccessLog vetumAccessLog(@Value("${vetum.access-log.path:vetum-access.log}") String path,
+                             @Value("${vetum.access-log.recent:1000}") int recent) {
+        return new JsonLinesAccessLog(Path.of(path), recent);
+    }
+
+    @Bean
+    AgentActions vetumAgentActions(ApplicationContext context) {
+        return new AgentActions(context);
+    }
+
+    @Bean
     @ConditionalOnMissingBean
     Vetum vetum(EntityManagerFactory entityManagerFactory, EntityAccess access, ChangesetStore store,
-                    ChangeCapture capture, ExposedEntities entities, PlatformTransactionManager transactionManager) {
+                ChangeCapture capture, ExposedEntities entities, AgentActions actions, CriticalFields criticalFields,
+                CriticalChangeLog criticalLog, PlatformTransactionManager transactionManager,
+                @Value("${vetum.retry.window:10m}") Duration retryWindow,
+                @Value("${vetum.retry.request-id-retention:24h}") Duration requestIdRetention) {
         return new Vetum(SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory), access, store,
-                capture, entities, transactionManager, Clock.systemUTC());
+                capture, entities, actions, criticalFields, criticalLog, transactionManager, Clock.systemUTC(),
+                retryWindow, requestIdRetention);
     }
 
     @Bean
     AgentTools vetumAgentTools(ExposedEntities entities, EntityAccess access,
-                                 EntityManagerFactory entityManagerFactory, Vetum vetum,
-                                 PlatformTransactionManager transactionManager,
-                                 @Value("${vetum.agent-name:agent}") String agentName) {
+                               EntityManagerFactory entityManagerFactory, Vetum vetum, AgentActions actions,
+                               PlatformTransactionManager transactionManager, AccessLog accessLog,
+                               @Value("${vetum.agent-name:agent}") String agentName) {
         return new AgentTools(entities, access, SharedEntityManagerCreator.createSharedEntityManager(entityManagerFactory),
-                vetum, transactionManager, agentName);
+                vetum, actions, transactionManager, agentName,
+                new AccessAudit(entityManagerFactory, entities, accessLog, Clock.systemUTC()));
     }
 
     @Bean
     @ConditionalOnWebApplication
     @ConditionalOnProperty(prefix = "vetum.api", name = "enabled", matchIfMissing = true)
-    VetumController vetumController(Vetum vetum) {
-        return new VetumController(vetum);
+    VetumController vetumController(Vetum vetum, AccessLog accessLog) {
+        return new VetumController(vetum, accessLog);
     }
 }

@@ -1,5 +1,6 @@
 package io.github.alebabo.vetum.core;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,10 +16,10 @@ public interface ChangesetStore {
     Changeset append(Changeset changeset);
 
     /**
-     * Replaces status, note and (if not null) applied changes of an existing changeset.
+     * Replaces status, note and (if not null) applied changes and apply time of an existing changeset.
      * Hashed fields are never changed.
      */
-    Changeset updateStatus(String id, Changeset.Status status, String note, List<Change> applied);
+    Changeset updateStatus(String id, Changeset.Status status, String note, List<Change> applied, Instant appliedAt);
 
     Optional<Changeset> find(String id);
 

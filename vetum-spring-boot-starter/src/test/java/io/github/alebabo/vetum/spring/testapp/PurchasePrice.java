@@ -22,6 +22,7 @@ public class PurchasePrice {
     Supplier supplier;
 
     String partNumber;
+    @io.github.alebabo.vetum.core.Critical("money")
     BigDecimal price;
     String currency;
     LocalDate validFrom;

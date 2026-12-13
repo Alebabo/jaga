@@ -57,7 +57,7 @@ class ChangeAndPolicyTest {
                 Map.of("name", "ACME", "iban", "DE1", "internalNote", "a"),
                 Map.of("name", "ACME GmbH", "iban", "DE2", "internalNote", "b"));
         Changeset changeset = new Changeset("cs-1", "agent", "rename supplier", Instant.EPOCH, List.of(change),
-                Changeset.Status.PENDING, "h", "p", null, null, null);
+                Changeset.Status.PENDING, "h", "p", null, null, null, null, null);
 
         String diff = DiffRenderer.render(changeset, entity -> policy);
 

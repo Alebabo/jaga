@@ -40,7 +40,7 @@ class ChangesetHasherTest {
         InMemoryChangesetStore store = new InMemoryChangesetStore();
         store.append(pending("1", priceChange("1", "2")));
         store.append(pending("2", priceChange("2", "3")));
-        store.updateStatus("1", Changeset.Status.APPLIED, null, null);
+        store.updateStatus("1", Changeset.Status.APPLIED, null, null, Instant.EPOCH);
 
         assertThat(ChangesetHasher.firstBrokenLink(store.all())).isEqualTo(-1);
         assertThat(store.find("2").orElseThrow().previousHash()).isEqualTo(store.find("1").orElseThrow().hash());
@@ -57,7 +57,7 @@ class ChangesetHasherTest {
         Changeset second = chain.get(1);
         chain.set(1, new Changeset(second.id(), second.agent(), second.reason(), second.createdAt(),
                 List.of(priceChange("2", "999")), second.status(), second.hash(), second.previousHash(),
-                null, null, null));
+                null, null, null, null, null));
 
         assertThat(ChangesetHasher.firstBrokenLink(chain)).isEqualTo(1);
     }

@@ -24,14 +24,26 @@ class ChangeApplier {
     }
 
     void apply(Change change) {
+        apply(change, true);
+    }
+
+    /**
+     * @param checkVersion false when undoing: the changed fields must still hold what the change set,
+     *                     but unrelated later edits (which bump {@code @Version}) don't block the undo
+     */
+    void apply(Change change, boolean checkVersion) {
         ExposedEntity type = entities.byName(change.entity());
         switch (change.type()) {
             case UPDATE -> {
                 Object entity = load(type, change);
                 for (String field : change.changedFields()) {
-                    expect(type, entity, field, change.before().get(field), change);
+                    if (checkVersion || !field.equals(type.versionField())) {
+                        expect(type, entity, field, change.before().get(field), change);
+                    }
                 }
-                expectVersion(type, entity, change);
+                if (checkVersion) {
+                    expectVersion(type, entity, change);
+                }
                 for (String field : change.changedFields()) {
                     if (!type.isSystemField(field)) {
                         access.write(type, entity, field, change.after().get(field));
@@ -53,7 +65,7 @@ class ChangeApplier {
             case DELETE -> {
                 Object entity = load(type, change);
                 for (String field : change.before().keySet()) {
-                    if (type.fields().containsKey(field)) {
+                    if (type.fields().containsKey(field) && (checkVersion || !field.equals(type.versionField()))) {
                         expect(type, entity, field, change.before().get(field), change);
                     }
                 }

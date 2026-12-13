@@ -32,6 +32,10 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .empty { color: var(--muted); margin-top: 24px; }
   code { font-size: 12px; }
+  form.rollback { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
+  form.rollback input { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
+                        background: var(--card); color: var(--text); min-width: 0; flex: 1 1 140px; }
+  .agent { cursor: pointer; text-decoration: underline dotted; }
 </style>
 </head>
 <body>
@@ -40,6 +44,12 @@
     <h1>Agent changesets</h1>
     <span class="chain" id="chain">checking audit chain…</span>
   </header>
+  <form class="card rollback" id="rollback">
+    <span>Roll back everything an agent applied</span>
+    <input id="rb-agent" placeholder="agent" required>
+    <input id="rb-since" placeholder="since (optional, e.g. 2026-12-13T09:00:00Z)">
+    <button type="submit">Roll back</button>
+  </form>
   <div id="list"></div>
 </main>
 <script>
@@ -84,7 +94,8 @@ async function render() {
     list.append(el('div', { class: 'card' },
       el('div', { class: 'meta' },
         el('span', { class: `status ${c.status}` }, c.status),
-        el('span', {}, `by ${c.agent}`),
+        el('span', { class: 'agent', title: 'Select for rollback',
+          onclick: () => document.getElementById('rb-agent').value = c.agent }, `by ${c.agent}`),
         el('span', {}, new Date(c.createdAt).toLocaleString()),
         el('code', { title: c.hash }, c.hash.slice(0, 12))),
       el('div', { class: 'reason' }, c.reason || '(no reason given)'),
@@ -93,6 +104,20 @@ async function render() {
       actions));
   }
 }
+
+document.getElementById('rollback').onsubmit = async e => {
+  e.preventDefault();
+  const agent = document.getElementById('rb-agent').value.trim();
+  const since = document.getElementById('rb-since').value.trim();
+  if (!confirm(`Revert every applied changeset of ${agent}${since ? ' since ' + since : ''}?`)) return;
+  try {
+    const r = await api(`/rollback?agent=${encodeURIComponent(agent)}` + (since ? `&since=${encodeURIComponent(since)}` : ''), 'POST');
+    const failed = Object.entries(r.failed).map(([id, why]) => `
+  ${id.slice(0, 8)}: ${why}`).join('');
+    alert(`Reverted ${r.reverted.length}, failed ${Object.keys(r.failed).length}, skipped ${r.skipped.length}${failed}`);
+  } catch (err) { alert(err.message); }
+  render();
+};
 
 render();
 setInterval(render, 4000);

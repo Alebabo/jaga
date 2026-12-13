@@ -1,9 +1,5 @@
 package io.github.alebabo.vetum.core;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -20,7 +16,14 @@ public final class ChangesetHasher {
     }
 
     public static String hash(String previousHash, List<Change> changes) {
+        return hash(previousHash, null, changes);
+    }
+
+    public static String hash(String previousHash, Command command, List<Change> changes) {
         StringBuilder canonical = new StringBuilder(previousHash).append('\n');
+        if (command != null) {
+            canonical.append("CALL ").append(command.action()).append(' ').append(command.arguments()).append('\n');
+        }
         for (Change change : changes) {
             canonical.append(change.type()).append(' ')
                     .append(change.entity()).append('#').append(Values.render(change.id()))
@@ -28,7 +31,7 @@ public final class ChangesetHasher {
                     .append(" -> ").append(canonicalMap(change.after()))
                     .append('\n');
         }
-        return sha256(canonical.toString());
+        return Hashing.sha256(canonical.toString());
     }
 
     /** Index of the first changeset whose hash doesn't match, or -1 if the chain is intact. */
@@ -37,7 +40,7 @@ public final class ChangesetHasher {
         for (int i = 0; i < chain.size(); i++) {
             Changeset changeset = chain.get(i);
             if (!changeset.previousHash().equals(previous)
-                    || !changeset.hash().equals(hash(previous, changeset.changes()))) {
+                    || !changeset.hash().equals(hash(previous, changeset.command(), changeset.changes()))) {
                 return i;
             }
             previous = changeset.hash();
@@ -50,14 +53,5 @@ public final class ChangesetHasher {
         new TreeMap<>(values).forEach((key, value) ->
                 out.append(key).append('=').append(Values.render(value)).append(';'));
         return out.append('}').toString();
-    }
-
-    private static String sha256(String input) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is required by every JVM", e);
-        }
     }
 }

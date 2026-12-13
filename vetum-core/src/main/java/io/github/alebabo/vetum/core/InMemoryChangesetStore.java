@@ -1,5 +1,6 @@
 package io.github.alebabo.vetum.core;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,19 +21,21 @@ public class InMemoryChangesetStore implements ChangesetStore {
         if (changesets.containsKey(changeset.id())) {
             throw new IllegalArgumentException("Changeset " + changeset.id() + " already exists");
         }
-        Changeset chained = changeset.withHashes(ChangesetHasher.hash(lastHash, changeset.changes()), lastHash);
+        Changeset chained = changeset.withHashes(
+                ChangesetHasher.hash(lastHash, changeset.command(), changeset.changes()), lastHash);
         changesets.put(chained.id(), chained);
         lastHash = chained.hash();
         return chained;
     }
 
     @Override
-    public synchronized Changeset updateStatus(String id, Changeset.Status status, String note, List<Change> applied) {
+    public synchronized Changeset updateStatus(String id, Changeset.Status status, String note, List<Change> applied,
+                                               Instant appliedAt) {
         Changeset existing = changesets.get(id);
         if (existing == null) {
             throw new NoSuchElementException("No changeset " + id);
         }
-        Changeset updated = existing.withStatus(status, note, applied);
+        Changeset updated = existing.withStatus(status, note, applied, appliedAt);
         changesets.put(id, updated);
         return updated;
     }

@@ -8,12 +8,14 @@ import java.util.Objects;
  * A group of changes an agent proposed, waiting for (or past) human review.
  *
  * @param changes      what the agent proposed; covered by {@code hash}
- * @param hash         SHA-256 over {@code previousHash} and {@code changes}; see {@link ChangesetHasher}
+ * @param hash         SHA-256 over {@code previousHash}, {@code command} and {@code changes}; see {@link ChangesetHasher}
  * @param previousHash hash of the changeset stored before this one, which chains the audit trail
  * @param revertOf     id of the changeset this one undoes, if any
  * @param note         why the status last changed, e.g. a conflict description
  * @param applied      the changes as actually executed, with database-generated ids filled in;
  *                     empty until applied. Undo works from these.
+ * @param command      the action call that produced the changes, or null for direct row proposals
+ * @param appliedAt    when the changes were committed; null until applied. Rollback undoes in reverse of this order.
  */
 public record Changeset(
         String id,
@@ -26,7 +28,9 @@ public record Changeset(
         String previousHash,
         String revertOf,
         String note,
-        List<Change> applied) {
+        List<Change> applied,
+        Command command,
+        Instant appliedAt) {
 
     public enum Status { PENDING, APPLIED, REJECTED, CONFLICT, REVERTED }
 
@@ -38,16 +42,24 @@ public record Changeset(
 
     public static Changeset proposed(String id, String agent, String reason, Instant createdAt,
                                      List<Change> changes, String revertOf) {
-        return new Changeset(id, agent, reason, createdAt, changes, Status.PENDING, null, null, revertOf, null, null);
+        return proposed(id, agent, reason, createdAt, changes, revertOf, null);
     }
 
-    public Changeset withStatus(Status newStatus, String newNote, List<Change> newApplied) {
+    public static Changeset proposed(String id, String agent, String reason, Instant createdAt,
+                                     List<Change> changes, String revertOf, Command command) {
+        return new Changeset(id, agent, reason, createdAt, changes, Status.PENDING, null, null, revertOf, null, null,
+                command, null);
+    }
+
+    /** New status and note; {@code newApplied} and {@code newAppliedAt} replace the old values unless null. */
+    public Changeset withStatus(Status newStatus, String newNote, List<Change> newApplied, Instant newAppliedAt) {
         return new Changeset(id, agent, reason, createdAt, changes, newStatus, hash, previousHash, revertOf,
-                newNote, newApplied == null ? applied : newApplied);
+                newNote, newApplied == null ? applied : newApplied, command,
+                newAppliedAt == null ? appliedAt : newAppliedAt);
     }
 
     Changeset withHashes(String newHash, String newPreviousHash) {
         return new Changeset(id, agent, reason, createdAt, changes, status, newHash, newPreviousHash, revertOf,
-                note, applied);
+                note, applied, command, appliedAt);
     }
 }

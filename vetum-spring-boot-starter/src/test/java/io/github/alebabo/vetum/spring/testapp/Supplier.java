@@ -1,5 +1,6 @@
 package io.github.alebabo.vetum.spring.testapp;
 
+import io.github.alebabo.vetum.core.AccessLogged;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
@@ -15,7 +16,9 @@ public class Supplier {
     @Version
     Long version;
 
+    @AccessLogged("contact")
     String name;
+    @AccessLogged("PII")
     String iban;
     String internalNote;
     String country;
