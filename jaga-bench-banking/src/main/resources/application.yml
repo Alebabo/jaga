@@ -1,0 +1,24 @@
+spring:
+  main:
+    web-application-type: none
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: create
+  datasource:
+    hikari:
+      maximum-pool-size: 20
+logging:
+  level:
+    io.github.alebabo.jaga: WARN
+    jaga.critical: WARN
+    jaga.access: WARN
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF
+
+jaga:
+  agent-name: bank-agent
+
+  critical-log:
+    path: build/bench-critical.log
+  access-log:
+    path: build/bench-access.log

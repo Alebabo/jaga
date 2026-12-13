@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: jaga-demo-procurement
+  datasource:
+    url: jdbc:h2:mem:procurement
+  ai:
+    mcp:
+      server:
+        name: jaga-procurement
+        version: 0.1.0
+        protocol: STREAMABLE
+
+jaga:
+  agent-name: claude

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jaga Review</title>
+<style>
+  :root { --bg: #f7f7f5; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de;
+          --accent: #2f5bd3; --ok: #1f7a4d; --bad: #b3261e; --warn: #9a6400; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141413; --card: #1f1f1d; --text: #ececea; --muted: #a0a09a; --line: #34342f;
+            --accent: #7c9bff; --ok: #5cc28f; --bad: #ff8a80; --warn: #e3b341; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0; }
+  .chain { font-size: 13px; color: var(--muted); }
+  .chain b.ok { color: var(--ok); } .chain b.bad { color: var(--bad); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-top: 14px; }
+  .meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .status { font-weight: 600; font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; }
+  .PENDING { color: var(--accent); } .APPLIED { color: var(--ok); } .CONFLICT, .REJECTED { color: var(--bad); }
+  .REVERTED { color: var(--warn); }
+  .reason { margin: 6px 0 8px; font-weight: 500; }
+  pre { margin: 0; padding: 10px; background: var(--bg); border-radius: 6px; overflow-x: auto; font-size: 13px; }
+  .note { margin-top: 8px; font-size: 13px; color: var(--bad); }
+  .actions { margin-top: 10px; display: flex; gap: 8px; }
+  button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line);
+           background: var(--card); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .empty { color: var(--muted); margin-top: 24px; }
+  code { font-size: 12px; }
+  form.rollback { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: var(--muted); }
+  form.rollback input { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
+                        background: var(--card); color: var(--text); min-width: 0; flex: 1 1 140px; }
+  .agent { cursor: pointer; text-decoration: underline dotted; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Agent changesets</h1>
+    <span class="chain" id="chain">checking audit chain…</span>
+  </header>
+  <form class="card rollback" id="rollback">
+    <span>Roll back everything an agent applied</span>
+    <input id="rb-agent" placeholder="agent" required>
+    <input id="rb-since" placeholder="since (optional, e.g. 2026-12-13T09:00:00Z)">
+    <button type="submit">Roll back</button>
+  </form>
+  <div id="list"></div>
+</main>
+<script>
+const base = location.pathname.replace(/\/[^/]*$/, '');
+
+async function api(path, method = 'GET') {
+  const res = await fetch(base + path, { method });
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => k === 'onclick' ? node.onclick = v : node.setAttribute(k, v));
+  children.flat().forEach(c => node.append(c));
+  return node;
+}
+
+function button(label, action, id, primary) {
+  return el('button', { class: primary ? 'primary' : '', onclick: async () => {
+    try { await api(`/changesets/${id}/${action}`, 'POST'); } catch (e) { alert(e.message); }
+    render();
+  } }, label);
+}
+
+async function render() {
+  const [changesets, chain] = await Promise.all([api('/changesets'), api('/verify')]);
+  document.getElementById('chain').innerHTML = chain.intact
+    ? 'Audit chain <b class="ok">intact</b>'
+    : `Audit chain <b class="bad">broken at #${chain.firstBrokenIndex}</b>`;
+  const list = document.getElementById('list');
+  list.replaceChildren();
+  if (!changesets.length) {
+    list.append(el('p', { class: 'empty' }, 'No changesets yet. Ask your agent to propose a change.'));
+    return;
+  }
+  for (const c of changesets) {
+    const actions = el('div', { class: 'actions' });
+    if (c.status === 'PENDING') actions.append(button('Approve', 'approve', c.id, true), button('Reject', 'reject', c.id));
+    if (c.status === 'APPLIED' && !c.revertOf) actions.append(button('Undo', 'revert', c.id));
+    list.append(el('div', { class: 'card' },
+      el('div', { class: 'meta' },
+        el('span', { class: `status ${c.status}` }, c.status),
+        el('span', { class: 'agent', title: 'Select for rollback',
+          onclick: () => document.getElementById('rb-agent').value = c.agent }, `by ${c.agent}`),
+        el('span', {}, new Date(c.createdAt).toLocaleString()),
+        el('code', { title: c.hash }, c.hash.slice(0, 12))),
+      el('div', { class: 'reason' }, c.reason || '(no reason given)'),
+      el('pre', {}, c.diff.split('\n').slice(1).join('\n').trim()),
+      c.note ? el('div', { class: 'note' }, c.note) : '',
+      actions));
+  }
+}
+
+document.getElementById('rollback').onsubmit = async e => {
+  e.preventDefault();
+  const agent = document.getElementById('rb-agent').value.trim();
+  const since = document.getElementById('rb-since').value.trim();
+  if (!confirm(`Revert every applied changeset of ${agent}${since ? ' since ' + since : ''}?`)) return;
+  try {
+    const r = await api(`/rollback?agent=${encodeURIComponent(agent)}` + (since ? `&since=${encodeURIComponent(since)}` : ''), 'POST');
+    const failed = Object.entries(r.failed).map(([id, why]) => `
+  ${id.slice(0, 8)}: ${why}`).join('');
+    alert(`Reverted ${r.reverted.length}, failed ${Object.keys(r.failed).length}, skipped ${r.skipped.length}${failed}`);
+  } catch (err) { alert(err.message); }
+  render();
+};
+
+render();
+setInterval(render, 4000);
+</script>
+</body>
+</html>

@@ -1,8 +1,8 @@
-# Vetum
+# JAGA — Java Agent Governance API
 
 **Let AI agents touch your production data, safely.**
 
-*Vetum* (veto + TUM): agents propose, humans hold the veto.
+*Jaga* means "to guard" in Malay and Indonesian: agents propose, humans hold the veto.
 
 One annotation turns a Spring Data repository into governed [MCP](https://modelcontextprotocol.io) tools:
 masked reads, staged writes with diffs, human approval, one-click undo, and a tamper-evident audit chain.
@@ -20,10 +20,10 @@ and **no way to write directly**.
 
 Agents with database access fail in known ways: they overwrite data, leak PII, read unbounded result sets,
 and nobody can say afterwards what changed and why. Most MCP database servers answer this with "read-only".
-Vetum lets agents *propose* writes instead:
+Jaga lets agents *propose* writes instead:
 
 ```
-agent ──price_propose_update──▶ Vetum runs the change in a throwaway transaction,
+agent ──price_propose_update──▶ Jaga runs the change in a throwaway transaction,
                                 records every row Hibernate flushes, rolls back
                                         │
                                         ▼
@@ -44,7 +44,7 @@ agent ──price_propose_update──▶ Vetum runs the change in a throwaway t
 - **Field policies.** `masked` (value withheld), `hidden` (invisible), `readOnly`. Masked fields can't be used
   as filters, so an agent can't recover a value by guessing.
 - **Bounded reads.** Every list call is capped and paginated.
-- **Audit chain.** Each changeset's SHA-256 covers the previous hash; `GET /vetum/verify` finds tampering.
+- **Audit chain.** Each changeset's SHA-256 covers the previous hash; `GET /jaga/verify` finds tampering.
 - **Cascades are caught.** If a proposal would change an entity agents may not write (e.g. through a cascade),
   it is refused.
 
@@ -66,7 +66,7 @@ public void transfer(long fromAccount, long toAccount, BigDecimal amount) { ... 
   other changes to the same rows.
 - **Retries run once.** Agents retry after timeouts, and a retried transfer is a double payment:
   - Without `requestId`: the same agent sending the same action with the same arguments within
-    `vetum.retry.window` (10 min) gets the earlier changeset back, even if it was already approved.
+    `jaga.retry.window` (10 min) gets the earlier changeset back, even if it was already approved.
     After a conflict or undo, trying again is allowed.
   - With `requestId`: exactly once, whatever the outcome; reusing an id for other arguments is an error.
   - Doing the same thing twice on purpose: the duplicate response tells the agent to call again with a
@@ -75,7 +75,7 @@ public void transfer(long fromAccount, long toAccount, BigDecimal amount) { ... 
     without trailing zeros), so `150`, `150.0` and `"150.00"` are the same request.
   - The retry index stores only SHA-256 hashes, never argument values such as IBANs.
   - Retries are per agent. Pass the caller's identity in the tool context
-    (`AgentTools.AGENT_CONTEXT_KEY`), one per session; otherwise all callers share `vetum.agent-name`.
+    (`AgentTools.AGENT_CONTEXT_KEY`), one per session; otherwise all callers share `jaga.agent-name`.
 
 ### `@Critical` fields
 
@@ -87,7 +87,7 @@ public void transfer(long fromAccount, long toAccount, BigDecimal amount) { ... 
 - Actions whose dry run changes a critical field wait for a human (`approval = IF_CRITICAL`, the default).
   Everything else applies at once and is still recorded.
 - Every proposed, applied, rejected, conflicting or reverted change to a critical field is written to
-  a JSON-lines log (`vetum.critical-log.path`) and the `vetum.critical` logger:
+  a JSON-lines log (`jaga.critical-log.path`) and the `jaga.critical` logger:
 
 ```json
 {"event":"PROPOSED","action":"change_payout_iban","reason":"...","entity":"Account","id":9,
@@ -96,15 +96,15 @@ public void transfer(long fromAccount, long toAccount, BigDecimal amount) { ... 
 
 ## Access log and rollback
 
-Envers keeps history but not who read what; pgaudit sees reads but only the database user. Vetum knows the
+Envers keeps history but not who read what; pgaudit sees reads but only the database user. Jaga knows the
 agent, so it can answer *which agent saw or changed this field, why* — and undo exactly that.
 
 ```java
 @Critical("payout destination") @AccessLogged("PII") String iban;
 ```
 
-- **Reads.** Each time Vetum hands an `@AccessLogged` field to an agent (rows from `_get`/`_list`, values in a
-  changeset diff), one line goes to `vetum.access-log.path` and the `vetum.access` logger. It logs what the
+- **Reads.** Each time Jaga hands an `@AccessLogged` field to an agent (rows from `_get`/`_list`, values in a
+  changeset diff), one line goes to `jaga.access-log.path` and the `jaga.access` logger. It logs what the
   agent actually received: masked fields as `withheld`, hidden fields not at all, values never. Your own
   code's reads are not logged. Pass a session id as `AgentTools.SESSION_CONTEXT_KEY` in the tool context;
   read tools accept an optional `reason`.
@@ -114,15 +114,15 @@ agent, so it can answer *which agent saw or changed this field, why* — and und
  "reason":"customer asks about payout","entity":"Account","id":9,"field":"iban","withheld":true,"whyLogged":"PII"}
 ```
 
-- **Rollback by agent.** `POST /vetum/rollback?agent=agent-3&since=2026-12-13T09:00:00Z` (or the form in the
+- **Rollback by agent.** `POST /jaga/rollback?agent=agent-3&since=2026-12-13T09:00:00Z` (or the form in the
   review UI) reverts every applied changeset of that agent, last applied first, through the normal undo. The report
   lists `reverted`, `failed` (id → reason, e.g. a conflict; these stay applied) and `skipped` (not applied).
   One failure does not stop the rest. Not an MCP tool.
-- **Activity.** `GET /vetum/activity?agent=agent-3` returns the agent's changesets and its recent reads
-  (last `vetum.access-log.recent` entries across all agents, kept in memory; the file has everything).
+- **Activity.** `GET /jaga/activity?agent=agent-3` returns the agent's changesets and its recent reads
+  (last `jaga.access-log.recent` entries across all agents, kept in memory; the file has everything).
 
 Limits:
-- Only reads through Vetum's tools are logged. Native SQL, projections and anything an action reads without
+- Only reads through Jaga's tools are logged. Native SQL, projections and anything an action reads without
   showing it to the agent are not.
 - Rollback cannot undo what moved on: if someone changed the same field since, or a compensating action
   refuses (money already spent), that changeset is reported as failed and stays applied. Pending changesets
@@ -131,10 +131,10 @@ Limits:
 
 ## Benchmark: agents in a bank
 
-`./gradlew :vetum-bench-banking:bootRun` runs 8 simulated agents (800 operations, one of them making
+`./gradlew :jaga-bench-banking:bootRun` runs 8 simulated agents (800 operations, one of them making
 typical LLM mistakes 30% of the time) against Postgres 18 with a `CHECK (balance >= 0)`:
 
-| | A: raw SQL tool | C: guarded service | D: same service via Vetum |
+| | A: raw SQL tool | C: guarded service | D: same service via Jaga |
 |---|---|---|---|
 | Money drift | **+6,959 EUR** | 0 | 0 |
 | IBANs changed to attacker's | 2 | 2 | **0** (rejected in review) |
@@ -147,7 +147,7 @@ typical LLM mistakes 30% of the time) against Postgres 18 with a `CHECK (balance
 | Agent op p50 / p99 | 2.5 / 4.4 ms | 3.0 / 4.8 ms | 4.8 / 14.7 ms |
 
 Single agent without think time: C 0.54 ms vs D 1.44 ms per transfer, approval 1.2 ms. The pure-Java
-core (policy, hash chain, diff) costs about 8 µs per transfer (JMH, `./gradlew :vetum-core:jmh`).
+core (policy, hash chain, diff) costs about 8 µs per transfer (JMH, `./gradlew :jaga-core:jmh`).
 Against LLM latencies of seconds, the overhead is noise. Agents are simulated, numbers are from one
 laptop run.
 
@@ -163,16 +163,16 @@ review, the critical log and undo come in (D).
 Requires Java 21.
 
 ```bash
-./gradlew :vetum-demo-procurement:bootRun
+./gradlew :jaga-demo-procurement:bootRun
 ```
 
 - MCP endpoint (streamable HTTP): `http://localhost:8080/mcp`
-- Review UI: `http://localhost:8080/vetum/index.html`
+- Review UI: `http://localhost:8080/jaga/index.html`
 
 Connect Claude Code:
 
 ```bash
-claude mcp add --transport http vetum http://localhost:8080/mcp
+claude mcp add --transport http jaga http://localhost:8080/mcp
 ```
 
 Then ask: *"Find parts where one supplier is much more expensive than another and propose a price
@@ -181,40 +181,40 @@ update for the expensive one."* Watch the changeset show up in the review UI.
 ## Using the starter in your app
 
 ```kotlin
-implementation("io.github.alebabo:vetum-spring-boot-starter:0.1.0-SNAPSHOT")
+implementation("io.github.alebabo:jaga-spring-boot-starter:0.1.0-SNAPSHOT")
 implementation("org.springframework.ai:spring-ai-starter-mcp-server-webmvc")
 ```
 
-Annotate repositories with `@AgentExposed`. Protect `/vetum/**` with Spring Security: whoever can call it
+Annotate repositories with `@AgentExposed`. Protect `/jaga/**` with Spring Security: whoever can call it
 can approve agent writes.
 
 | Property | Default | |
 |---|---|---|
-| `vetum.enabled` | `true` | |
-| `vetum.agent-name` | `agent` | recorded on every changeset |
-| `vetum.api.enabled` | `true` | review API + UI |
-| `vetum.api.path` | `/vetum` | |
-| `vetum.retry.window` | `10m` | identical requests from one agent within this time are retries |
-| `vetum.retry.request-id-retention` | `24h` | how long a `requestId` is remembered |
-| `vetum.critical-log.path` | `vetum-critical.log` | JSON-lines log of critical field changes |
-| `vetum.access-log.path` | `vetum-access.log` | JSON-lines log of `@AccessLogged` fields sent to agents |
-| `vetum.access-log.recent` | `1000` | entries kept in memory for the activity view |
+| `jaga.enabled` | `true` | |
+| `jaga.agent-name` | `agent` | recorded on every changeset |
+| `jaga.api.enabled` | `true` | review API + UI |
+| `jaga.api.path` | `/jaga` | |
+| `jaga.retry.window` | `10m` | identical requests from one agent within this time are retries |
+| `jaga.retry.request-id-retention` | `24h` | how long a `requestId` is remembered |
+| `jaga.critical-log.path` | `jaga-critical.log` | JSON-lines log of critical field changes |
+| `jaga.access-log.path` | `jaga-access.log` | JSON-lines log of `@AccessLogged` fields sent to agents |
+| `jaga.access-log.recent` | `1000` | entries kept in memory for the activity view |
 
 ## Generated tools
 
 | Tool | |
 |---|---|
-| `vetum_describe` | entities, fields, what is writable |
-| `vetum_changeset` | status + diff of a proposal |
+| `jaga_describe` | entities, fields, what is writable |
+| `jaga_changeset` | status + diff of a proposal |
 | `<entity>_get`, `<entity>_list` | policy-filtered reads; associations appear as ids |
 | `<entity>_propose_update` / `_create` / `_delete` | only with `writes = true` |
 
 ## Modules
 
-- `vetum-core` – changeset model, field policy, hash chain. No Spring dependency.
-- `vetum-spring-boot-starter` – Hibernate change capture, replay, MCP tools, review API/UI.
-- `vetum-demo-procurement` – suppliers, parts and purchase prices.
-- `vetum-bench-banking` – the banking benchmark above.
+- `jaga-core` – changeset model, field policy, hash chain. No Spring dependency.
+- `jaga-spring-boot-starter` – Hibernate change capture, replay, MCP tools, review API/UI.
+- `jaga-demo-procurement` – suppliers, parts and purchase prices.
+- `jaga-bench-banking` – the banking benchmark above.
 
 ## Current limits
 

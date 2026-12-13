@@ -1,3 +1,3 @@
-rootProject.name = "vetum"
+rootProject.name = "jaga"
 
-include("vetum-core", "vetum-spring-boot-starter", "vetum-demo-procurement", "vetum-bench-banking")
+include("jaga-core", "jaga-spring-boot-starter", "jaga-demo-procurement", "jaga-bench-banking")
