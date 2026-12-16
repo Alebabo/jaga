@@ -1,0 +1,20 @@
+title: JAGA — Java Agent Governance API
+description: Open-source Spring Boot starter that gives AI agents governed write access to JPA databases over MCP, with dry run, diff, human approval, undo, read logs and a hash-chained audit trail.
+url: https://alebabo.github.io
+baseurl: /jaga
+theme: jekyll-theme-cayman
+plugins:
+  - jekyll-seo-tag
+  - jekyll-sitemap
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false
+exclude:
+  - jaga-core
+  - jaga-spring-boot-starter
+  - jaga-demo-procurement
+  - jaga-bench-banking
+  - gradle
+  - scripts
+  - build
