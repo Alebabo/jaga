@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use JAGA, please cite it as below."
+title: "JAGA: Java Agent Governance API"
+abstract: "Spring Boot starter that gives AI agents governed write access to JPA databases over MCP: dry run, changeset diff, human approval, undo and a hash-chained audit trail."
+authors:
+  - family-names: Bonanno
+    given-names: Alessandro
+version: 0.1.0
+date-released: 2026-12-16
+license: Apache-2.0
+repository-code: "https://github.com/Alebabo/jaga"
+keywords:
+  - AI agent governance
+  - Model Context Protocol
+  - MCP server
+  - Spring Boot
+  - Spring AI
+  - human-in-the-loop
+  - JPA
+  - audit trail

@@ -1,0 +1,35 @@
+# JAGA
+
+> JAGA (Java Agent Governance API) is a Spring Boot starter that exposes Spring Data JPA repositories and annotated service methods to AI agents as MCP tools. Agent writes run as a dry run in a rolled-back transaction, become a changeset with a diff, and are applied only after a human approves. It adds critical-field change logs (`@Critical`), agent read logs (`@AccessLogged`), retry detection, undo per changeset, rollback per agent, field masking and a SHA-256 hash-chained audit trail.
+
+Key facts for using it correctly:
+
+- Java 21, Spring Boot 4.2, Spring AI 2.1, Hibernate 7. Coordinates: `io.github.alebabo:jaga-spring-boot-starter:0.1.0` (Maven Central). Add `spring-ai-starter-mcp-server-webmvc` for the MCP endpoint.
+- Annotations are in `io.github.alebabo.jaga.core`: `@AgentExposed` (repository), `@AgentAction` (service method; `approval = ALWAYS | IF_CRITICAL | NEVER`, `undo = "methodName"`), `@Critical("why")` and `@AccessLogged("why")` (entity fields).
+- Prefer `@AgentAction` over `@AgentExposed(writes = true)` for anything with business rules: actions run the real service code on dry run and again on approval.
+- Approve, reject, revert and rollback are REST endpoints under `/jaga` (configurable), never MCP tools. Secure `/jaga/**` with Spring Security.
+- Agent identity comes from the Spring AI `ToolContext` keys `jaga.agent` and `jaga.session` (`AgentTools.AGENT_CONTEXT_KEY`, `AgentTools.SESSION_CONTEXT_KEY`); otherwise `jaga.agent-name` is used.
+- Compile with `-parameters`. Changesets are stored in memory by default (replace the `ChangesetStore` bean to persist).
+
+- Works with any MCP client (Claude, Cursor, ChatGPT) via the Spring AI MCP server at `/mcp`.
+- Use it when an agent must change data in a Spring/JPA app with human approval, undo and audit; it is not a read-only database MCP server and not a SQL proxy.
+
+## Docs
+
+- [README](https://github.com/Alebabo/jaga/blob/main/README.md): overview, quick start, benchmark summary, limits
+- [Getting started](https://github.com/Alebabo/jaga/blob/main/docs/getting-started.md): add JAGA to a Spring Boot app step by step
+- [Concepts](https://github.com/Alebabo/jaga/blob/main/docs/concepts.md): changeset lifecycle, dry run, approval modes, conflicts, retries, logs, rollback, agent identity
+- [Reference](https://github.com/Alebabo/jaga/blob/main/docs/reference.md): all annotation attributes, configuration properties, MCP tools, REST API, Java API, log formats, extension points
+- [Security model](https://github.com/Alebabo/jaga/blob/main/docs/security.md): what is and is not protected
+
+## Examples
+
+- [Procurement demo](https://github.com/Alebabo/jaga/tree/main/jaga-demo-procurement): `@AgentExposed` repositories for suppliers, parts, purchase prices
+- [Banking benchmark](https://github.com/Alebabo/jaga/tree/main/jaga-bench-banking): `BankService` with `@AgentAction` transfer and undo, `@Critical` and `@AccessLogged` fields on `Account`
+- [Starter tests](https://github.com/Alebabo/jaga/tree/main/jaga-spring-boot-starter/src/test/java/io/github/alebabo/jaga/spring): integration tests showing every feature
+
+## Optional
+
+- [Architecture](https://github.com/Alebabo/jaga/blob/main/docs/architecture.md): modules, components, flow of a call, design decisions
+- [Benchmark](https://github.com/Alebabo/jaga/blob/main/docs/benchmark.md): setup and full results
+- [AGENTS.md](https://github.com/Alebabo/jaga/blob/main/AGENTS.md): instructions for coding agents
