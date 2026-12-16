@@ -1,8 +1,26 @@
 title: JAGA — Java Agent Governance API
-description: Open-source Spring Boot starter that gives AI agents governed write access to JPA databases over MCP, with dry run, diff, human approval, undo, read logs and a hash-chained audit trail.
+tagline: Governed MCP tools for Spring Boot
+description: "JAGA is an open-source Spring Boot starter that lets AI agents propose writes to JPA databases over MCP: dry run, diff, human approval, undo, read logs for personal data and a hash-chained audit trail."
 url: https://alebabo.github.io
 baseurl: /jaga
+lang: en
+locale: en_US
 theme: jekyll-theme-cayman
+logo: /assets/social-preview.png
+image:
+  path: /assets/social-preview.png
+  width: 1280
+  height: 640
+  alt: "JAGA — AI agents propose, humans approve, everything undoable"
+twitter:
+  card: summary_large_image
+author:
+  name: Alessandro Bonanno
+  url: https://github.com/Alebabo
+social:
+  name: Alessandro Bonanno
+  links:
+    - https://github.com/Alebabo
 plugins:
   - jekyll-seo-tag
   - jekyll-sitemap
@@ -10,6 +28,19 @@ plugins:
 relative_links:
   enabled: true
   collections: false
+defaults:
+  - scope: { path: "docs/getting-started.md" }
+    values: { description: "Add JAGA to a Spring Boot app step by step: dependencies, @AgentExposed repositories, @AgentAction service methods, @Critical and @AccessLogged fields, MCP client setup." }
+  - scope: { path: "docs/concepts.md" }
+    values: { description: "How JAGA works: changeset lifecycle, dry run in a rolled-back transaction, approval modes, conflicts, retry detection, access and critical logs, rollback per agent, agent identity." }
+  - scope: { path: "docs/reference.md" }
+    values: { description: "JAGA reference: annotation attributes, configuration properties, MCP tools, REST API under /jaga, Java API, log formats and extension points." }
+  - scope: { path: "docs/security.md" }
+    values: { description: "JAGA security model: what is protected when AI agents read and write production data over MCP, and what is not." }
+  - scope: { path: "docs/architecture.md" }
+    values: { description: "JAGA architecture: modules, Hibernate change capture, replay on approval, hash chain and design decisions." }
+  - scope: { path: "docs/benchmark.md" }
+    values: { description: "Benchmark: 8 simulated AI agents against Postgres 18, raw SQL tool vs guarded service vs JAGA: money drift, IBAN changes, retries, rollback, latency." }
 exclude:
   - jaga-core
   - jaga-spring-boot-starter
